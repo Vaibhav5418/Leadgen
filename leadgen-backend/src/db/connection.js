@@ -66,6 +66,7 @@ function connectDB() {
       console.error('❌ MongoDB connection error:', err.message);
       console.log('💡 Make sure to set MONGODB_URI in your .env file');
       isConnected = false;
+      connectionPromise = null;
       // Don't throw - allow server to start even if DB fails
       return null;
     });

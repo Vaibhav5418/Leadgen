@@ -30,35 +30,59 @@ const allowedOrigins = [
     .filter(Boolean)
 ].filter(Boolean);
 
-app.use(cors({
-  origin: function (origin, callback) {
-    if (!origin) {
-      // Allow localhost dev or backend health checks
-      return callback(null, true);
-    }
-    
-    // In development mode, allow local frontend servers
-    if (process.env.NODE_ENV !== 'production') {
-      const isLocalhost = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
-      if (isLocalhost) {
-        return callback(null, true);
-      }
-    }
+app.use(cors((req, callback) => {
+  const origin = req.headers.origin;
+  if (!origin) {
+    // Allow localhost dev or backend health checks
+    return callback(null, { origin: true, credentials: true });
+  }
 
-    if (allowedOrigins.includes(origin)) {
-      return callback(null, true);
+  // Allow same-origin browser requests (covers Vercel production aliases, preview URLs, and custom domains)
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const host = (typeof forwardedHost === 'string' ? forwardedHost.split(',')[0].trim() : null) || req.headers.host;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  const proto = (typeof forwardedProto === 'string' ? forwardedProto.split(',')[0].trim() : null) || req.protocol || 'https';
+  if (host && (origin === `${proto}://${host}` || origin === `https://${host}` || origin === `http://${host}`)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+
+  // In development mode, allow local frontend servers
+  if (process.env.NODE_ENV !== 'production') {
+    const isLocalhost = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+    if (isLocalhost) {
+      return callback(null, { origin: true, credentials: true });
     }
-    
-    return callback(new Error('Origin not allowed by CORS'));
-  },
-  credentials: true
+  }
+
+  if (allowedOrigins.includes(origin)) {
+    return callback(null, { origin: true, credentials: true });
+  }
+
+  const corsError = new Error('Origin not allowed by CORS');
+  corsError.statusCode = 403;
+  return callback(corsError);
 }));
 // JSON body limit: 2MB is adequate for all API payloads; file uploads use separate multer middleware (10MB)
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true, limit: '2mb' }));
 
 const mongoSanitize = require('express-mongo-sanitize');
-app.use(mongoSanitize());
+// Express 5 defines req.query as a read-only getter, so sanitize each request part without reassigning req.query directly
+app.use((req, res, next) => {
+  if (req.body) req.body = mongoSanitize.sanitize(req.body);
+  if (req.params) req.params = mongoSanitize.sanitize(req.params);
+  if (req.headers) mongoSanitize.sanitize(req.headers);
+  if (req.query) {
+    const sanitizedQuery = mongoSanitize.sanitize({ ...req.query });
+    Object.defineProperty(req, 'query', {
+      value: sanitizedQuery,
+      writable: true,
+      enumerable: true,
+      configurable: true
+    });
+  }
+  next();
+});
 
 // Lightweight health check endpoint (for Render uptime pings)
 // Returns immediately without checking database
