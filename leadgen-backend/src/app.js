@@ -1,7 +1,8 @@
+require('./config/env');
 const express = require('express');
 const cors = require('cors');
 const compression = require('compression');
-const { connectDB } = require('./db/connection');
+const { connectDB, isDBConnected, getConnectionPromise } = require('./db/connection');
 
 const app = express();
 app.disable('x-powered-by');
@@ -12,15 +13,22 @@ app.use(compression());
 // Middleware
 const requestIdMiddleware = require('./middleware/requestId');
 app.use(requestIdMiddleware);
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173';
+const vercelOrigins = [
+  process.env.VERCEL_URL,
+  process.env.VERCEL_BRANCH_URL,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL,
+]
+  .filter(Boolean)
+  .map(host => (host.startsWith('http') ? host : `https://${host}`));
 
 const allowedOrigins = [
   process.env.FRONTEND_URL,
+  ...vercelOrigins,
   ...(process.env.FRONTEND_PREVIEW_URLS || '')
     .split(',')
     .map(url => url.trim())
     .filter(Boolean)
-];
+].filter(Boolean);
 
 app.use(cors({
   origin: function (origin, callback) {
@@ -61,6 +69,17 @@ app.get('/health', (req, res) => {
 // MongoDB connection - start in background (non-blocking)
 // Server will start even if DB connection is still establishing
 connectDB();
+
+// Ensure serverless cold starts await the in-flight DB connection before handling API requests
+app.use('/api', async (req, res, next) => {
+  if (req.path === '/health') {
+    return next();
+  }
+  if (!isDBConnected()) {
+    await getConnectionPromise();
+  }
+  next();
+});
 
 // Routes
 app.use('/api/auth', require('./routes/auth'));

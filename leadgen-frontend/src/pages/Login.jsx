@@ -118,7 +118,7 @@ export default function Login() {
     } catch (err) {
       if (err.code === 'ERR_NETWORK' || err.message === 'Network Error' || !err.response) {
         setError(
-          'Cannot connect to server. Please make sure the backend server is running on http://localhost:5000'
+          'Cannot connect to server. Please make sure the backend service is running and reachable.'
         );
       } else {
         setError(

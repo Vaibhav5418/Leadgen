@@ -4,9 +4,8 @@ import axios from 'axios';
 const getBaseURL = () => {
   const envURL = import.meta.env.VITE_API_URL;
   if (!envURL) {
-    // In local development, default to localhost:5000/api
-    // In production Docker container, default to /api (proxied via Nginx)
-    return import.meta.env.DEV ? 'http://localhost:5000/api' : '/api';
+    // Default to same-origin /api (routed via Vercel rewrites, Vite dev proxy, or Nginx)
+    return '/api';
   }
   // Remove trailing slash if present
   const cleanURL = envURL.replace(/\/$/, '');
