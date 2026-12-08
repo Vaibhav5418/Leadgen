@@ -16,6 +16,9 @@ An enterprise-grade B2B outbound campaign management platform designed to orches
   - [Backend Setup](#backend-setup)
   - [Frontend Setup](#frontend-setup)
 - [Environment Variables](#environment-variables)
+- [Deployment](#deployment)
+  - [Vercel (Multi-Service)](#vercel-multi-service)
+  - [Docker & CI/CD](#docker--cicd)
 - [API Reference](#api-reference)
 - [Scripts & Utilities](#scripts--utilities)
 - [License](#license)
@@ -99,49 +102,46 @@ graph TD
 ```
 LeadGen/
 ├── README.md
+├── vercel.json                 # Root Vercel multi-service configuration
+├── docker-compose.yml          # Local multi-container Docker setup
+├── docker-compose.prod.yml     # Production Docker Compose setup
+├── .github/
+│   └── workflows/
+│       └── docker-build-push.yml # CI tests, Docker Hub build/push & VM deploy
 ├── leadgen-backend/
+│   ├── Dockerfile
 │   ├── package.json
-│   ├── server.js               # Entry point
+│   ├── server.js               # Standalone / Docker HTTP server entry point
 │   ├── set-admin.js            # CLI utility to grant admin role
 │   └── src/
-│       ├── app.js              # Express app configuration & middleware
-│       ├── config/             # Database connection & env config
-│       ├── middleware/         # Auth, RBAC & error handling
-│       │   ├── auth.js         # JWT authentication guard
-│       │   └── admin.js        # requireAdmin & requireRole middleware
+│       ├── app.js              # Express app configuration, middleware & Vercel entrypoint
+│       ├── config/             # Env validation
+│       ├── db/                 # MongoDB connection manager
+│       ├── middleware/         # Auth, RBAC, request ID & error handling
 │       ├── models/             # Mongoose schemas
-│       │   ├── User.js         # User model with role & assignedProjects
-│       │   ├── Project.js      # Project model with team members
-│       │   ├── Prospect.js     # Prospect & contact pipeline
-│       │   ├── Activity.js     # Touchpoint logging
-│       │   └── AuditLog.js     # Administrative audit trail
 │       └── routes/             # Express API route modules
-│           ├── admin.js        # Admin panel & RBAC endpoints
-│           ├── auth.js         # Register, login, me
-│           ├── projects.js     # Projects CRUD & dashboards
-│           ├── prospects.js    # Prospects CRUD & pipeline
 │           ├── activities.js   # Touchpoint logging
-│           └── reports.js      # Funnel & performance reports
+│           ├── admin.js        # Admin panel & RBAC endpoints
+│           ├── ai.js           # AI outreach generation
+│           ├── auth.js         # Register, login, password reset, me
+│           ├── categories.js   # Category management
+│           ├── company-analysis.js # Website company analysis
+│           ├── integrations.js # Google Sheets integration
+│           ├── linkedin.js     # LinkedIn utilities
+│           ├── master-dashboard.js # Global analytics
+│           └── projects.js     # Projects, prospects & funnel endpoints
 │
 └── leadgen-frontend/
+    ├── Dockerfile
+    ├── nginx.conf              # Nginx reverse proxy & SPA fallback for Docker
+    ├── vercel.json             # Service-scoped SPA rewrite & headers
     ├── package.json
-    ├── vite.config.js
+    ├── vite.config.js          # Vite config with /api dev proxy
     └── src/
         ├── App.jsx             # Route definitions & router setup
-        ├── api/                # Axios instance & interceptors
+        ├── api/                # Axios instance & interceptors (defaults to /api)
         ├── components/         # Shared UI components
-        │   ├── Layout.jsx      # Navigation bar & layout wrapper
-        │   ├── Sidebar.jsx     # App sidebar navigation with Admin badge
-        │   └── AdminRoute.jsx  # Admin-only client route guard & 403 screen
         └── pages/              # Application views
-            ├── AdminPanel.jsx  # Enterprise Admin Control Center
-            ├── MasterDashboard.jsx # Global analytics
-            ├── Projects.jsx    # Projects listing & creation
-            ├── ProjectDashboard.jsx
-            ├── ProspectDashboard.jsx
-            ├── EmployeePerformance.jsx
-            ├── Login.jsx       # Auth login screen
-            └── Report.jsx      # Funnel & export reports
 ```
 
 ---
@@ -216,11 +216,16 @@ LeadGen/
    ```bash
    npm run dev
    ```
-   Frontend will open at `http://localhost:5173`.
+   Frontend will open at `http://localhost:5173`. API requests to `/api/*` are automatically proxied to `http://localhost:5000` via `vite.config.js` when `VITE_API_URL` is unset.
 
 4. Build for production:
    ```bash
    npm run build
+   ```
+
+5. *(Optional)* Run both services together using Vercel CLI from the repository root:
+   ```bash
+   vercel dev
    ```
 
 ---
@@ -230,22 +235,57 @@ LeadGen/
 ### Backend (`leadgen-backend/.env`)
 
 ```env
-PORT=5000
-NODE_ENV=development
+# Required
 MONGODB_URI=mongodb://localhost:27017/leadgen
 JWT_SECRET=your_super_secret_jwt_key
-JWT_EXPIRE=7d
+
+# Server / CORS (Optional — mainly for local/Docker/Render setups)
+PORT=5000
+NODE_ENV=development
+FRONTEND_URL=http://localhost:5173
+FRONTEND_PREVIEW_URLS=
+SERVER_URL=http://localhost:5000
 
 # AI API Keys (Optional)
 GROQ_API_KEY=your_groq_api_key
 OPENAI_API_KEY=your_openai_api_key
+
+# Google Sheets Integration (Optional)
+GOOGLE_SERVICE_ACCOUNT_EMAIL=
+GOOGLE_SERVICE_ACCOUNT_PRIVATE_KEY=
+GOOGLE_SHEETS_SPREADSHEET_ID=
+GOOGLE_SHEETS_SHEET_NAME=Sheet1
 ```
 
 ### Frontend (`leadgen-frontend/.env`)
 
 ```env
-VITE_API_URL=http://localhost:5000/api
+# Optional: defaults to same-origin `/api` (works with Vite dev proxy, `vercel dev`, Vercel rewrites, and Nginx).
+# Only set this if your backend runs on a different origin without a proxy.
+# VITE_API_URL=http://localhost:5000/api
 ```
+
+---
+
+## ☁️ Deployment
+
+### Vercel (Multi-Service)
+
+The repository is configured at the root via [vercel.json](vercel.json) to deploy both services in a single Vercel project under one domain:
+
+| Service | Root | Framework | Entrypoint / Output | Public Route |
+|---|---|---|---|---|
+| `leadgen-backend` | `leadgen-backend` | `express` | `src/app.js` | `/api/(.*)` |
+| `leadgen-frontend` | `leadgen-frontend` | `vite` | `dist/` (`npm run build`) | `/(.*)` |
+
+- **Environment variables on Vercel:** Add your backend variables (`JWT_SECRET`, `MONGODB_URI`, and any optional AI / Google Sheets keys) in **Vercel Project Settings → Environment Variables**. No `VITE_*` variables are required because the frontend calls `/api` on the same domain.
+- **MongoDB Atlas access:** Ensure your Atlas Network Access allowlist permits connections from Vercel (e.g., `0.0.0.0/0`).
+- **CORS:** Same-origin requests and Vercel deployment hostnames (`VERCEL_URL`, `VERCEL_BRANCH_URL`, `VERCEL_PROJECT_PRODUCTION_URL`) are automatically allowed by `leadgen-backend/src/app.js`.
+
+### Docker & CI/CD
+
+- **Local / VM Docker Compose:** Use `docker-compose.yml` or `docker-compose.prod.yml` (frontend Nginx serves `dist/` on port `8080`/`80` and proxies `/api/` to `backend:5000`).
+- **GitHub Actions:** [.github/workflows/docker-build-push.yml](.github/workflows/docker-build-push.yml) runs on pushes to `main`/`master` and version tags (`v*.*.*`), executing backend & frontend tests before building and pushing Docker images and deploying via SSH.
 
 ---
 
@@ -278,10 +318,14 @@ VITE_API_URL=http://localhost:5000/api
 
 | Command | Working Directory | Description |
 |---|---|---|
+| `vercel dev` | Repository root | Runs `leadgen-backend` and `leadgen-frontend` together via `vercel.json` |
 | `npm run dev` | `leadgen-backend` | Starts Express server with hot-reload via nodemon |
+| `npm test` | `leadgen-backend` | Runs Jest unit tests |
+| `npm run lint` | `leadgen-backend` | Runs ESLint on `src/` |
 | `node set-admin.js <email>` | `leadgen-backend` | Grants superuser `admin` role to the given email |
 | `npm run dev` | `leadgen-frontend` | Starts Vite client dev server on `http://localhost:5173` |
 | `npm run build` | `leadgen-frontend` | Builds production client assets to `dist/` |
+| `npm test -- --run` | `leadgen-frontend` | Runs Vitest unit tests |
 
 ---
 
